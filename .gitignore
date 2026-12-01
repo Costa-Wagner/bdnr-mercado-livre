@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 referencias/
 
+secrets/
+*.zip
+secrets/
+*.zip

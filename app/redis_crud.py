@@ -3,7 +3,7 @@
 Colocar em app/redis_crud.py.
 
 Cada usuário tem duas chaves no Redis, com uma lista JSON:
-    fav_<email>  ->  ["<id do produto>", ...]
+    fav_<email>  ->  [{"id": "<id do produto>", "nome": "<nome>", "valor": <valor>}, ...]
     end_<email>  ->  [{"logradouro": ..., "num": ..., "bairro": ..., "cidade": ...,
                        "estado": ..., "cep": ...}, ...]
 
@@ -15,7 +15,7 @@ import json
 import re
 import unicodedata
 
-from app.redis_sessao import CAMPO_EMAIL, COLECAO, ler_sim_nao, r
+from app.redis_sessao import CAMPO_EMAIL, COLECAO, id_do_favorito, ler_sim_nao, montar_favorito, r
 
 CAMPOS_END = ["logradouro", "num", "bairro", "cidade", "estado", "cep"]
 
@@ -90,7 +90,15 @@ def _salvar(chave, lista):
 
 def _descrever(prefixo, item):
     """Uma linha por item. Endereço fora do padrão (outros nomes de campo) mostra tudo, sem esconder nada."""
-    if prefixo == "fav_" or not isinstance(item, dict):
+    if prefixo == "fav_":
+        if isinstance(item, dict):
+            nome, valor = item.get("nome"), item.get("valor")
+            if nome is None and valor is None:
+                return f"{item.get('id')} | (produto não encontrado - rode a opção 5)"
+            vtxt = f"R$ {valor:.2f}" if isinstance(valor, (int, float)) else str(valor)
+            return f"{nome} | {vtxt} | id {item.get('id')}"
+        return f"{item} (formato antigo, só o id - rode a opção 5)"
+    if not isinstance(item, dict):
         return str(item)
     if all(c in item for c in CAMPOS_END):
         return (f"{item['logradouro']}, {item['num']} - {item['bairro']} - "
@@ -118,6 +126,17 @@ def _ler_id(msg):
         return pid.lower()
     print("Id inválido: são 24 caracteres hexadecimais (o _id do produto no Mongo).")
     return None
+
+
+def _ler_favorito(msg):
+    """Pede o id do produto e busca nome e valor no Mongo. Retorna o dict do favorito ou None."""
+    pid = _ler_id(msg)
+    if not pid:
+        return None
+    fav = montar_favorito(pid)
+    if fav is None:
+        print("Produto não encontrado no Mongo (confira o _id).")
+    return fav
 
 
 def _ler_endereco(atual=None):
@@ -155,13 +174,14 @@ def create_item():
         print(f"{chave} tem conteúdo inválido no Redis. Corrija ou apague a chave antes.")
         return
     if prefixo == "fav_":
-        pid = _ler_id("Id do produto favorito (24 caracteres): ")
-        if not pid:
+        fav = _ler_favorito("Id do produto favorito (24 caracteres): ")
+        if not fav:
             return
-        if pid in itens:
+        if fav["id"] in [id_do_favorito(i) for i in itens]:
             print("Esse favorito já existe.")
             return
-        itens.append(pid)
+        itens.append(fav)
+        print(f"Favorito: {fav['nome']} - R$ {fav['valor']}")
     else:
         itens.append(_ler_endereco())
     _salvar(chave, itens)
@@ -210,10 +230,10 @@ def update_item():
         return
     i = int(txt)
     if prefixo == "fav_":
-        pid = _ler_id("Novo id do produto (24 caracteres): ")
-        if not pid:
+        fav = _ler_favorito("Novo id do produto (24 caracteres): ")
+        if not fav:
             return
-        itens[i] = pid
+        itens[i] = fav
     else:
         if not isinstance(itens[i], dict):
             print("Esse item não é um endereço válido; apague-o e crie de novo.")

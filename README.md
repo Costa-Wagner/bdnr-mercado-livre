@@ -140,13 +140,13 @@ Menu Principal   → cada acesso a menu verifica a sessão e mostra "[Sessão] v
 
 1. **Opção 5 (Mongo → Redis):** para cada usuário com `email`, grava no Redis duas chaves do tipo String com uma lista em JSON. O MongoDB não perde nada (a operação copia).
 2. **Opção 7 (CRUD no Redis):** Create, Read, Update e Delete dos favoritos e endereços. O usuário é escolhido por nome, CPF ou e-mail.
-3. **Opção 6 (Redis → Mongo):** lê as chaves já editadas e grava no documento do usuário; os favoritos voltam como `ObjectId`. Chaves com JSON inválido, ids inválidos ou usuário inexistente são ignoradas com aviso.
+3. **Opção 6 (Redis → Mongo):** lê as chaves já editadas e grava no documento do usuário; os favoritos voltam ao Mongo como `{id (ObjectId), nome, valor}`, com nome e valor relidos de `produto`. Chaves com JSON inválido, ids inválidos ou usuário inexistente são ignoradas com aviso.
 
 ### Chaves no Redis
 
 | Chave | Conteúdo | TTL |
 |---|---|---|
-| `fav_<email>` | lista JSON com os ids dos produtos favoritos (texto) | sem expiração |
+| `fav_<email>` | lista JSON de favoritos: `{"id": ..., "nome": ..., "valor": ...}` (nome e valor lidos de `produto`) | sem expiração |
 | `end_<email>` | lista JSON de endereços (`logradouro`, `num`, `bairro`, `cidade`, `estado`, `cep`) | sem expiração |
 | `sessao:ativa` | `{"usuario": ..., "token": ...}` da sessão de login | definido por `EXPIRE` (`SESSAO_TTL`) |
 
@@ -171,7 +171,7 @@ Usuario 1 ── * Compra (via usuario_id)
 Vendedor 1 ── * Produto (dados do vendedor embutidos no produto)
 Vendedor 1 ── * Compra (via vendedor_id)
 Produto  1 ── * item dentro de Compra.produtos (produto_id referenciado, preço copiado no momento da compra)
-Usuario  * ── * Produto (favoritos: lista de ObjectId de produtos no usuário)
+Usuario  * ── * Produto (favoritos: lista de {id, nome, valor} no usuário)
 ```
 
 `Produto.vendedor` é um subdocumento **embutido** (não uma referência), copiado do Vendedor no momento da criação do produto — decisão de modelagem que evita Join na leitura, ao custo de duplicação (se o vendedor mudar telefone, produtos já cadastrados não atualizam automaticamente).
@@ -190,7 +190,7 @@ Usuario  * ── * Produto (favoritos: lista de ObjectId de produtos no usuári
 | `senha` | string | hash SHA-256 |
 | `email` | string | usado como chave no Redis (`fav_<email>`, `end_<email>`) |
 | `end` | array de objetos | `logradouro`, `num`, `bairro`, `cidade`, `estado`, `cep` |
-| `favoritos` | array de ObjectId | ids de produtos favoritos |
+| `favoritos` | array de objetos | `id` (ObjectId do produto), `nome`, `valor` |
 
 ### Vendedor
 

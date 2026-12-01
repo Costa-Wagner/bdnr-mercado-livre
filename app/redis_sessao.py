@@ -38,7 +38,7 @@ load_dotenv(ENV_PATH, override=True)
 # ------------------------------------------------------------------ config
 COLECAO = db.usuario                      # coleção de usuários do EX2
 CAMPO_EMAIL = "email"
-CAMPO_FAVORITOS = "favoritos"             # lista de ObjectId (produtos)
+CAMPO_FAVORITOS = "favoritos"             # lista de {id, nome, valor} (Mongo: id é ObjectId | Redis: id é texto)
 CAMPO_ENDERECOS = "end"                   # lista de {logradouro, num, bairro, cidade, estado, cep}
 
 SESSAO_TTL = int(os.getenv("SESSAO_TTL", 1800))
@@ -279,14 +279,55 @@ def exigir_sessao(menu="Menu principal"):
 
 
 # ------------------------------------------------------------------ sync
+COLECAO_PRODUTO = db.produto
+
+
+def montar_favorito(produto_id):
+    """Monta o favorito do Redis a partir do _id do produto no Mongo:
+    {"id": "<24 hex>", "nome": ..., "valor": ...}. Retorna None se o produto não existir."""
+    try:
+        oid = produto_id if isinstance(produto_id, ObjectId) else ObjectId(str(produto_id))
+    except Exception:
+        return None
+    p = COLECAO_PRODUTO.find_one({"_id": oid}, {"nomeProduto": 1, "valorProduto": 1})
+    if p is None:
+        return None
+    return {"id": str(oid), "nome": p.get("nomeProduto"), "valor": p.get("valorProduto")}
+
+
+def id_do_favorito(item):
+    """Id (texto) de um favorito, aceitando o formato novo (dict) e o antigo (só o id)."""
+    return str(item.get("id", "")) if isinstance(item, dict) else str(item)
+
+
+def favorito_para_mongo(item):
+    """Favorito no formato do Mongo: {"id": ObjectId, "nome": ..., "valor": ...}.
+    Atualiza nome e valor a partir de produto; se o produto não existir mais, mantém o que veio."""
+    fav = montar_favorito(id_do_favorito(item))
+    if fav is None:
+        fav = {"id": id_do_favorito(item),
+               "nome": item.get("nome") if isinstance(item, dict) else None,
+               "valor": item.get("valor") if isinstance(item, dict) else None}
+    fav["id"] = ObjectId(fav["id"])
+    return fav
+
+
 def mongo_para_redis():
-    """Opção 5: Favoritos e Endereços de cada usuário (Mongo) -> Redis."""
+    """Opção 5: Favoritos e Endereços de cada usuário (Mongo) -> Redis.
+    Cada favorito vai ao Redis com id, nome e valor do produto (lidos do Mongo na hora)."""
     total = 0
     for u in COLECAO.find({CAMPO_EMAIL: {"$exists": True}}):
         email = u[CAMPO_EMAIL]
-        favs = [str(f) for f in u.get(CAMPO_FAVORITOS, [])]   # ObjectId -> str
+        favs = []
+        for f in u.get(CAMPO_FAVORITOS, []):
+            fid = id_do_favorito(f)                           # aceita ObjectId (antigo) ou dict
+            fav = montar_favorito(fid)
+            if fav is None:                                   # produto apagado do Mongo
+                fav = {"id": fid, "nome": None, "valor": None}
+                print(f"  aviso: produto {fid} (favorito de {email}) não existe mais no Mongo.")
+            favs.append(fav)
         ends = u.get(CAMPO_ENDERECOS, [])
-        r.set(f"fav_{email}", json.dumps(favs))
+        r.set(f"fav_{email}", json.dumps(favs, ensure_ascii=False))
         r.set(f"end_{email}", json.dumps(ends, ensure_ascii=False))
         print(f"fav_{email}  |  end_{email}")
         total += 1
@@ -294,7 +335,9 @@ def mongo_para_redis():
 
 
 def redis_para_mongo():
-    """Opção 6: lê fav_*/end_* (já editados no Redis) e grava no Mongo."""
+    """Opção 6: lê fav_*/end_* (já editados no Redis) e grava no Mongo.
+    No Mongo o favorito fica como {"id": ObjectId, "nome": ..., "valor": ...}, com nome e valor
+    relidos de produto na hora de gravar (então o preço volta atualizado)."""
     atualizados = 0
     for prefixo, campo in (("fav_", CAMPO_FAVORITOS), ("end_", CAMPO_ENDERECOS)):
         for chave in r.scan_iter(f"{prefixo}*"):
@@ -302,7 +345,7 @@ def redis_para_mongo():
             try:
                 valor = json.loads(r.get(chave))
                 if campo == CAMPO_FAVORITOS:
-                    valor = [ObjectId(f) for f in valor]      # str -> ObjectId
+                    valor = [favorito_para_mongo(f) for f in valor]   # dict/str -> dict com ObjectId
             except Exception:
                 print(f"Ignorando {chave}: conteúdo inválido.")
                 continue

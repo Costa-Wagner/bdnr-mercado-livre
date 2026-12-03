@@ -3,7 +3,7 @@
 ## 1. Pré-requisitos
 - Python 3 e o ambiente virtual do projeto (`.venv`) ativado.
 - Uma instância de Redis (Redis Cloud gratuito) e o banco `mercadolivre_ex2` no MongoDB, com usuários que
-  tenham os campos `email`, `favoritos` (lista de `ObjectId` de produtos) e `end` (lista de endereços
+  tenham os campos `email`, `favoritos` (lista de `{id, nome, valor}` de produtos) e `end` (lista de endereços
   com `logradouro`, `num`, `bairro`, `cidade`, `estado`, `cep`).
 
 ## 2. Instalação

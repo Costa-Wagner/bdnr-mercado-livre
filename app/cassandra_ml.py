@@ -2,7 +2,17 @@
 
 Modelagem: uma tabela por consulta. Estes dados são independentes do MongoDB.
 """
+import hashlib
+import re
+from collections import namedtuple
+
 from app.cassandra_conexao import obter_sessao
+from app.validadores import (ler_texto, ler_cpf, ler_cpf_cnpj, ler_logradouro, ler_cep,
+                             ler_telefone, ler_sim_nao)
+
+# Valor do UDT endereco_usuario: os campos seguem a mesma ordem do tipo no banco.
+EnderecoUsuario = namedtuple("EnderecoUsuario", "logradouro num bairro cidade estado cep")
+EnderecoVendedor = namedtuple("EnderecoVendedor", "tipo logradouro bairro cidade estado cep")
 
 # Tipos (UDTs). Precisam existir antes das tabelas que os usam.
 TIPOS = {
@@ -87,3 +97,106 @@ def criar_estrutura():
             sessao.execute(cql)
             print(f"{rotulo} {nome}: OK")
     return True
+
+
+# ================== USUÁRIO ==================
+def _ler_email(msg):
+    while True:
+        email = input(msg).strip().lower()
+        if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return email
+        print("E-mail inválido. Exemplo: paola.silva@teste.com")
+
+
+#INSERT
+def insert_usuario():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nInserindo um novo usuário no Cassandra")
+
+    cpf = ler_cpf("CPF: ")
+    # no Cassandra o INSERT sobrescreve a mesma chave, por isso conferimos antes
+    consulta = sessao.prepare("SELECT cpf FROM usuario WHERE cpf = ?")
+    if sessao.execute(consulta, (cpf,)).one():
+        print("Já existe usuário com esse CPF.")
+        return
+
+    nome = ler_texto("Nome: ")
+    sobrenome = ler_texto("Sobrenome: ")
+    senha = hashlib.sha256(input("Senha: ").encode()).hexdigest()
+    email = _ler_email("E-mail: ")
+
+    enderecos = []
+    key = "S"
+    while key != "N":
+        enderecos.append(EnderecoUsuario(
+            logradouro=ler_logradouro("Logradouro: "),
+            num=input("Núm: ").strip(),
+            bairro=ler_texto("Bairro: "),
+            cidade=ler_texto("Cidade: "),
+            estado=ler_texto("Estado (sigla): "),
+            cep=ler_cep("CEP: "),
+        ))
+        key = ler_sim_nao("Deseja cadastrar um novo endereço (S/N)? ")
+
+    comando = sessao.prepare(
+        "INSERT INTO usuario (cpf, nome, sobrenome, email, senha, enderecos) "
+        "VALUES (?, ?, ?, ?, ?, ?) IF NOT EXISTS")
+    resultado = sessao.execute(comando, (cpf, nome, sobrenome, email, senha, enderecos))
+    if resultado.was_applied:
+        print(f"Usuário inserido no Cassandra (CPF {cpf}).")
+    else:
+        print("Já existe usuário com esse CPF. Nada foi gravado.")
+
+
+# ================== VENDEDOR ==================
+def _ler_tipo_endereco(msg):
+    while True:
+        tipo = input(msg).strip().lower()
+        if tipo in ("comercial", "entrega", "cobranca"):
+            return tipo
+        print("Tipo inválido. Digite comercial, entrega ou cobranca.")
+
+
+#INSERT
+def insert_vendedor():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nInserindo um novo vendedor no Cassandra")
+
+    cpf_cnpj = ler_cpf_cnpj("CPF/CNPJ: ")
+    consulta = sessao.prepare("SELECT cpf_cnpj FROM vendedor WHERE cpf_cnpj = ?")
+    if sessao.execute(consulta, (cpf_cnpj,)).one():
+        print("Já existe vendedor com esse CPF/CNPJ.")
+        return
+
+    nome_fantasia = input("Nome Fantasia: ").strip()
+    razao_social = input("Razão Social: ").strip()
+    senha = hashlib.sha256(input("Senha: ").encode()).hexdigest()
+    telefone = ler_telefone("Telefone: ")
+    email = _ler_email("E-mail: ")
+
+    enderecos = []
+    key = "S"
+    while key != "N":
+        enderecos.append(EnderecoVendedor(
+            tipo=_ler_tipo_endereco("Tipo (comercial/entrega/cobranca): "),
+            logradouro=ler_logradouro("Logradouro: "),
+            bairro=ler_texto("Bairro: "),
+            cidade=ler_texto("Cidade: "),
+            estado=ler_texto("Estado (sigla): "),
+            cep=ler_cep("CEP: "),
+        ))
+        key = ler_sim_nao("Deseja cadastrar um novo endereço (S/N)? ")
+
+    comando = sessao.prepare(
+        "INSERT INTO vendedor (cpf_cnpj, nome_fantasia, razao_social, senha, telefone, "
+        "email, enderecos) VALUES (?, ?, ?, ?, ?, ?, ?) IF NOT EXISTS")
+    resultado = sessao.execute(
+        comando, (cpf_cnpj, nome_fantasia, razao_social, senha, telefone, email, enderecos))
+    if resultado.was_applied:
+        print(f"Vendedor inserido no Cassandra (CPF/CNPJ {cpf_cnpj}).")
+    else:
+        print("Já existe vendedor com esse CPF/CNPJ. Nada foi gravado.")

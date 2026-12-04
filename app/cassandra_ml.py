@@ -112,6 +112,22 @@ def _ler_email(msg):
         print("E-mail inválido. Exemplo: paola.silva@teste.com")
 
 
+def _ler_enderecos_usuario():
+    enderecos = []
+    key = "S"
+    while key != "N":
+        enderecos.append(EnderecoUsuario(
+            logradouro=ler_logradouro("Logradouro: "),
+            num=input("Núm: ").strip(),
+            bairro=ler_texto("Bairro: "),
+            cidade=ler_texto("Cidade: "),
+            estado=ler_texto("Estado (sigla): "),
+            cep=ler_cep("CEP: "),
+        ))
+        key = ler_sim_nao("Deseja cadastrar um novo endereço (S/N)? ")
+    return enderecos
+
+
 #INSERT
 def insert_usuario():
     sessao = obter_sessao()
@@ -131,18 +147,7 @@ def insert_usuario():
     senha = hashlib.sha256(input("Senha: ").encode()).hexdigest()
     email = _ler_email("E-mail: ")
 
-    enderecos = []
-    key = "S"
-    while key != "N":
-        enderecos.append(EnderecoUsuario(
-            logradouro=ler_logradouro("Logradouro: "),
-            num=input("Núm: ").strip(),
-            bairro=ler_texto("Bairro: "),
-            cidade=ler_texto("Cidade: "),
-            estado=ler_texto("Estado (sigla): "),
-            cep=ler_cep("CEP: "),
-        ))
-        key = ler_sim_nao("Deseja cadastrar um novo endereço (S/N)? ")
+    enderecos = _ler_enderecos_usuario()
 
     comando = sessao.prepare(
         "INSERT INTO usuario (cpf, nome, sobrenome, email, senha, enderecos) "
@@ -152,6 +157,70 @@ def insert_usuario():
         print(f"Usuário inserido no Cassandra (CPF {cpf}).")
     else:
         print("Já existe usuário com esse CPF. Nada foi gravado.")
+
+
+#UPDATE
+def _mostrar_usuario(u):
+    print(f"Nome: {u.nome} {u.sobrenome} | CPF: {u.cpf} | E-mail: {u.email}")
+    for e in u.enderecos or []:
+        print(f"  Endereço: {e.logradouro}, {e.num} - {e.bairro} - "
+              f"{e.cidade}/{e.estado} - CEP {e.cep}")
+
+
+def _ler_novo_texto(msg, atual):
+    """Enter mantém o valor atual; senão, só aceita letras e espaços."""
+    while True:
+        valor = input(f"{msg} [{atual}]: ").strip()
+        if not valor:
+            return atual
+        if valor.replace(" ", "").isalpha():
+            return valor
+        print("Valor inválido! Digite apenas letras e espaços.")
+
+
+def update_usuario():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nAtualizando um usuário no Cassandra")
+
+    cpf = ler_cpf("CPF do usuário: ")
+    consulta = sessao.prepare(
+        "SELECT cpf, nome, sobrenome, email, senha, enderecos FROM usuario WHERE cpf = ?")
+    atual = sessao.execute(consulta, (cpf,)).one()
+    if atual is None:
+        print("Usuário não encontrado no Cassandra.")
+        return
+
+    print("\nDados atuais:")
+    _mostrar_usuario(atual)
+    print("\nEnter mantém o valor atual. O CPF é a chave e não pode ser alterado.")
+
+    nome = _ler_novo_texto("Nome", atual.nome)
+    sobrenome = _ler_novo_texto("Sobrenome", atual.sobrenome)
+
+    senha = input("Nova senha: ")
+    senha = hashlib.sha256(senha.encode()).hexdigest() if senha else atual.senha
+
+    while True:
+        email = input(f"E-mail [{atual.email}]: ").strip().lower() or atual.email
+        if email == atual.email or re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            break
+        print("E-mail inválido. Exemplo: paola.silva@teste.com")
+
+    enderecos = atual.enderecos
+    if ler_sim_nao("Substituir o(s) endereço(s) (S/N)? ") == "S":
+        enderecos = _ler_enderecos_usuario()
+
+    comando = sessao.prepare(
+        "UPDATE usuario SET nome = ?, sobrenome = ?, email = ?, senha = ?, enderecos = ? "
+        "WHERE cpf = ? IF EXISTS")
+    resultado = sessao.execute(comando, (nome, sobrenome, email, senha, enderecos, cpf))
+    if not resultado.was_applied:
+        print("Usuário não encontrado. Nada foi gravado.")
+        return
+    print("\nUsuário atualizado no Cassandra:")
+    _mostrar_usuario(sessao.execute(consulta, (cpf,)).one())
 
 
 # ================== VENDEDOR ==================

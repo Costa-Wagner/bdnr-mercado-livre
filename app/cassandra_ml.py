@@ -4,7 +4,9 @@ Modelagem: uma tabela por consulta. Estes dados são independentes do MongoDB.
 """
 import hashlib
 import re
+import uuid
 from collections import namedtuple
+from decimal import Decimal, InvalidOperation
 
 from app.cassandra_conexao import obter_sessao
 from app.validadores import (ler_texto, ler_cpf, ler_cpf_cnpj, ler_logradouro, ler_cep,
@@ -13,6 +15,7 @@ from app.validadores import (ler_texto, ler_cpf, ler_cpf_cnpj, ler_logradouro, l
 # Valor do UDT endereco_usuario: os campos seguem a mesma ordem do tipo no banco.
 EnderecoUsuario = namedtuple("EnderecoUsuario", "logradouro num bairro cidade estado cep")
 EnderecoVendedor = namedtuple("EnderecoVendedor", "tipo logradouro bairro cidade estado cep")
+VendedorResumo = namedtuple("VendedorResumo", "cpf_cnpj nome_fantasia telefone email endereco_envio")
 
 # Tipos (UDTs). Precisam existir antes das tabelas que os usam.
 TIPOS = {
@@ -200,3 +203,85 @@ def insert_vendedor():
         print(f"Vendedor inserido no Cassandra (CPF/CNPJ {cpf_cnpj}).")
     else:
         print("Já existe vendedor com esse CPF/CNPJ. Nada foi gravado.")
+
+
+# ================== PRODUTO ==================
+def _ler_obrigatorio(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor:
+            return valor
+        print("Campo obrigatório.")
+
+
+def _ler_estoque(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor.isdecimal() and int(valor) < 2**31:
+            return int(valor)
+        print("Estoque inválido! Digite um número inteiro maior ou igual a zero.")
+
+
+def _ler_valor(msg):
+    while True:
+        try:
+            valor = Decimal(input(msg).strip().replace(",", "."))
+            if valor.is_finite() and valor >= 0:
+                return valor
+        except InvalidOperation:
+            pass
+        print("Valor inválido! Exemplo: 149,90")
+
+
+def _resumo_vendedor(vend):
+    """Copia para dentro do produto os dados do vendedor (endereço de entrega, se houver)."""
+    envio = ""
+    enderecos = vend.enderecos or []
+    if enderecos:
+        e = next((e for e in enderecos if e.tipo == "entrega"), enderecos[0])
+        envio = f"{e.logradouro} - {e.cidade}"
+    return VendedorResumo(vend.cpf_cnpj, vend.nome_fantasia, vend.telefone, vend.email, envio)
+
+
+#INSERT
+def insert_produto():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nInserindo um novo produto no Cassandra")
+
+    # o vendedor é conferido antes, para não perder o que já foi digitado
+    cpf_cnpj = ler_cpf_cnpj("CPF/CNPJ do Vendedor deste produto: ")
+    consulta = sessao.prepare("SELECT * FROM vendedor WHERE cpf_cnpj = ?")
+    vend = sessao.execute(consulta, (cpf_cnpj,)).one()
+    if vend is None:
+        print("Vendedor não encontrado no Cassandra. Produto não cadastrado.")
+        return
+
+    # categoria em minúsculas: é a chave de partição usada nas buscas
+    categoria = ler_texto("Categoria: ").lower()
+    nome = _ler_obrigatorio("Nome do Produto: ")
+    consulta = sessao.prepare(
+        "SELECT vendedor FROM produto_por_categoria WHERE categoria = ? AND nome = ?")
+    for linha in sessao.execute(consulta, (categoria, nome)):
+        if linha.vendedor and linha.vendedor.cpf_cnpj == cpf_cnpj:
+            print("Este vendedor já tem um produto com esse nome nessa categoria.")
+            return
+
+    descricao = input("Descrição: ").strip()
+    estoque = _ler_estoque("Estoque: ")
+    valor = _ler_valor("Valor: ")
+
+    fotos = []
+    key = "S"
+    while key != "N":
+        fotos.append(input("URL da Foto: ").strip())
+        key = ler_sim_nao("Deseja cadastrar outra foto (S/N)? ")
+
+    comando = sessao.prepare(
+        "INSERT INTO produto_por_categoria (categoria, nome, id, descricao, estoque, "
+        "valor, fotos, vendedor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    produto_id = uuid.uuid4()
+    sessao.execute(comando, (categoria, nome, produto_id, descricao, estoque, valor,
+                             fotos, _resumo_vendedor(vend)))
+    print(f"Produto inserido no Cassandra (id {produto_id}).")

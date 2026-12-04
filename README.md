@@ -1,17 +1,20 @@
 # 📚 DSM – Desenvolvimento de Software Multiplataforma – FATEC/SJC
 
-Atividades práticas **EX2** e **EX3** – Prof. Diogo Branquinho Ramos – Banco de Dados Não Relacional.
+Atividades práticas **EX1** a **EX4** – Prof. Diogo Branquinho Ramos – Banco de Dados Não Relacional.
 
-# 🛒 EX2 e EX3 — BDNR Orientado a Documentos e Chave-Valor
+# 🛒 Mercado Livre em BDNR — Documentos, Chave-Valor e Colunar
 
-REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (Python, MongoDB e Redis) inspirada no modelo de marketplace do Mercado Livre: cadastro de usuários, vendedores, produtos e compras em banco não relacional, com validação de dados e senha hasheada.
+REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (Python, MongoDB, Redis e Cassandra) inspirada no modelo de marketplace do Mercado Livre: cadastro de usuários, vendedores, produtos e compras em banco não relacional, com validação de dados e senha hasheada.
 
+- **EX1:** modelagem relacional e não relacional do Mercado Livre e de uma biblioteca, com pontos fortes e fracos de cada tipo de banco ([enunciado](docs/EX1.pdf)).
 - **EX2:** CRUD das quatro entidades no MongoDB.
 - **EX3:** itens do MongoDB (favoritos e endereços dos usuários) levados ao Redis, manipulados em um CRUD no próprio sistema e devolvidos ao MongoDB, mais um **login com sessão temporária** no Redis (`EXPIRE`).
+- **EX4:** as quatro entidades no Cassandra (Astra DB): insert, update de usuário, search de produto, delete de compra e listagens.
 
 ## 📋 Requisitos
 
-- Python 3.13.7
+- Python 3.11 (o `cassandra-driver` 3.30.1 não funciona com 3.12 ou superior)
+- Um banco no Astra DB (Serverless non-vector), com o *secure connect bundle* e um token
 - Conta no MongoDB Atlas, com um cluster criado
 - Um banco Redis (Redis Cloud, plano gratuito) — o Redis Insight ajuda a visualizar as chaves
 - Ambiente virtual (`.venv`) recomendado
@@ -22,7 +25,7 @@ REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (
 
 <p align="left">
 <a href="https://www.python.org" target="_blank" rel="noopener noreferrer">
-<img src="https://img.shields.io/badge/Python_3.13-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.13" height="25px">
+<img src="https://img.shields.io/badge/Python_3.11-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.11" height="25px">
 </a>
 <a href="https://pymongo.readthedocs.io" target="_blank" rel="noopener noreferrer">
 <img src="https://img.shields.io/badge/PyMongo-47A248?style=flat&logo=mongodb&logoColor=white" alt="PyMongo" height="25px">
@@ -44,12 +47,15 @@ REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (
 <a href="https://redis.io/cloud/" target="_blank" rel="noopener noreferrer">
 <img src="https://img.shields.io/badge/Redis_Cloud-DC382D?style=flat&logo=redis&logoColor=white" alt="Redis Cloud" height="25px">
 </a>
+<a href="https://astra.datastax.com" target="_blank" rel="noopener noreferrer">
+<img src="https://img.shields.io/badge/Cassandra_(Astra_DB)-1287B1?style=flat&logo=apachecassandra&logoColor=white" alt="Cassandra (Astra DB)" height="25px">
+</a>
 </p>
 
 ## 🚀 Como executar
 
 ```bash
-python -m venv .venv
+py -3.11 -m venv .venv
 source .venv/Scripts/activate      # Git Bash (Windows)
 # .venv\Scripts\activate           # PowerShell/CMD (Windows)
 pip install -r requirements.txt
@@ -74,7 +80,14 @@ SESSAO_TTL=1800              # segundos; use 7 na apresentação
 SESSAO_RENOVAR=false
 SESSAO_ESPERA_LOGIN=3
 LOGIN_MOSTRAR_DICA=true
+
+# Cassandra / Astra DB (EX4)
+ASTRA_SCB_PATH=secrets/secure-connect-mercadolivre.zip
+ASTRA_DB_TOKEN=seu-token
+ASTRA_KEYSPACE=mercadolivre
 ```
+
+O *bundle* do Astra fica na pasta `secrets/`, que não é versionada. No plano gratuito, o banco hiberna após um período sem uso: antes de rodar, confira no painel se está **Active**.
 
 - O sistema **sempre pede login ao abrir**. Usuário e senha aparecem na tela como "colinha" (`admin` / `admin123`); para esconder, `LOGIN_MOSTRAR_DICA=false`.
 - O menu roda continuamente no terminal até a opção "S" (sair) ser escolhida, e o logout apaga a sessão no Redis.
@@ -98,12 +111,15 @@ bdnr-mercado-livre/
 │   ├── vendedor.py      CRUD de Vendedor
 │   ├── produto.py       CRUD de Produto
 │   ├── compra.py        CRUD de Compra
+│   ├── cassandra_conexao.py  EX4: conexão tardia com o Astra DB
+│   ├── cassandra_ml.py       EX4: tipos, tabelas e operações no Cassandra
 │   ├── redis_sessao.py  EX3: conexão Redis, login com sessão (EXPIRE), sincronização Mongo ⇄ Redis
 │   └── redis_crud.py    EX3: CRUD de favoritos e endereços no Redis
 └── docs/
     ├── testes.md        casos de teste do EX2
     ├── testesEx3.md     casos de teste do EX3
-    └── EX3.pdf          enunciado do EX3
+    ├── testesEx4.md     casos de teste do EX4
+    └── EX1.pdf ... EX5.pdf   enunciados
 ```
 
 ## 🌳 Estrutura de dependências dos módulos
@@ -116,7 +132,8 @@ menu.py ──┬──► app.usuario   ──► app.conexao (db) + app.valida
           ├──► app.compra    ──► app.conexao (db) + app.validadores
           │                       └─► consulta db.usuario, db.vendedor, db.produto (referencia e embute dados)
           ├──► app.redis_sessao ──► app.conexao (db) + Redis
-          └──► app.redis_crud   ──► app.redis_sessao (r, COLECAO) + Redis
+          ├──► app.redis_crud   ──► app.redis_sessao (r, COLECAO) + Redis
+          └──► app.cassandra_ml ──► app.cassandra_conexao + app.validadores (importado só na opção 8)
 ```
 
 ## 🖥 Estrutura do menu
@@ -131,6 +148,8 @@ Menu Principal   → cada acesso a menu verifica a sessão e mostra "[Sessão] v
 ├── 5 - Mongo → Redis   → copia favoritos e endereços de cada usuário para o Redis
 ├── 6 - Redis → Mongo   → devolve ao Mongo os itens (já editados)
 ├── 7 - CRUD Redis      → 1 Create · 2 Read · 3 Update · 4 Delete (favoritos e endereços)
+├── 8 - Menu Cassandra  → 1-4 Insert (Usuário, Vendedor, Produto, Compra) · 5 Update Usuário
+│                         6 Search Produto · 7 Delete Compra · 8-11 Listagens
 └── S - Sair
 ```
 
@@ -164,7 +183,25 @@ Menu Principal   → cada acesso a menu verifica a sessão e mostra "[Sessão] v
 | `SESSAO_LOGOUT_AUTO` | true | `false` só percebe a expiração ao abrir um menu |
 | `LOGIN_MOSTRAR_DICA` | true | Mostra a "colinha" de usuário e senha |
 
-## 🗃 Modelo de dados
+## 🔵 EX4 — Cassandra
+
+Os dados do Cassandra são **independentes** do MongoDB: são cadastrados pela opção 8 e ficam no keyspace `mercadolivre`. A modelagem segue uma tabela por consulta.
+
+| Tabela | Chave de partição | Chave de ordenação | Consulta |
+|---|---|---|---|
+| `usuario` | `cpf` | | usuário pelo CPF |
+| `vendedor` | `cpf_cnpj` | | vendedor pelo CPF/CNPJ |
+| `produto_por_categoria` | `categoria` | `nome`, `id` | produtos de uma categoria |
+| `compra_por_usuario` | `cpf_usuario` | `id` (timeuuid, mais recente primeiro) | compras de um usuário |
+
+- Tipos (UDTs): `endereco_usuario`, `endereco_vendedor`, `vendedor_resumo` e `item_compra`.
+- A data da compra vem do próprio `id` (timeuuid).
+- A busca de produto ignora acentos e maiúsculas: a comparação é feita no programa.
+- Na compra, cada produto precisa ser do vendedor informado.
+- Não há JOIN: o nome do comprador na lista de compras é juntado no programa.
+- As listagens leem a tabela inteira, o que só é adequado para o volume do exercício.
+
+## 🗃 Modelo de dados (MongoDB)
 
 ```
 Usuario 1 ── * Compra (via usuario_id)
@@ -255,7 +292,7 @@ Usuario  * ── * Produto (favoritos: lista de {id, nome, valor} no usuário)
 
 ## 🧪 Testes
 
-Os testes foram executados manualmente contra o menu em execução, uma ação por vez, conferindo a saída no terminal, o estado dos documentos no MongoDB Compass e as chaves no Redis Insight. Os roteiros completos estão em [testes.md](/docs/testes.md) (EX2) e [testesEx3.md](/docs/testesEx3.md) (EX3).
+Os testes foram executados manualmente contra o menu em execução, uma ação por vez, conferindo a saída no terminal, o estado dos documentos no MongoDB Compass e as chaves no Redis Insight. Os roteiros completos estão em [testes.md](/docs/testes.md) (EX2) e [testesEx3.md](/docs/testesEx3.md) (EX3) e [testesEx4.md](/docs/testesEx4.md) (EX4).
 
 ## 💾 Persistência de dados
 
@@ -266,6 +303,7 @@ Os dados ficam no **MongoDB Atlas**, no banco `mercadolivre_ex2` — persistente
 - Python 3 e Programação Estruturada
 - MongoDB (modelagem não relacional): embutimento vs. referência, decisão de modelagem por caso de uso
 - PyMongo: `insert_one`, `find`, `find_one`, `update_one` com `$set`, `delete_one`
+- Cassandra (colunar): modelagem por consulta, chaves de partição e ordenação, UDTs, timeuuid
 - Redis (chave-valor): `SET`, `GET`, `EXPIRE`, `PTTL`, `DEL`, `EXISTS`, `SCAN`, transação (`MULTI/EXEC`) com `pipeline`
 - Sincronização entre bancos diferentes, convertendo `ObjectId` ⇄ texto
 - Autenticação com sessão temporária e expiração controlada pelo Redis

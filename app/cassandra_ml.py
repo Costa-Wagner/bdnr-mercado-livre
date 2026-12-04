@@ -4,8 +4,10 @@ Modelagem: uma tabela por consulta. Estes dados são independentes do MongoDB.
 """
 import hashlib
 import re
+import unicodedata
 import uuid
 from collections import namedtuple
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from app.cassandra_conexao import obter_sessao
@@ -276,6 +278,28 @@ def insert_vendedor():
 
 
 # ================== PRODUTO ==================
+def _normalizar(texto):
+    """Para comparar textos ignorando maiúsculas, acentos e espaços sobrando."""
+    decomposto = unicodedata.normalize("NFD", texto.casefold())
+    sem_acento = "".join(c for c in decomposto if not unicodedata.combining(c))
+    return " ".join(sem_acento.split())
+
+
+def _buscar_produtos(sessao, categoria, nome=""):
+    """Produtos da categoria (e do nome, se informado), tolerando acentos e maiúsculas.
+
+    1) lê só as chaves de partição (categorias existentes) e escolhe as equivalentes;
+    2) consulta cada partição escolhida e compara o nome aqui no programa.
+    """
+    alvo_categoria, alvo_nome = _normalizar(categoria), _normalizar(nome)
+    categorias = [linha.categoria for linha in
+                  sessao.execute("SELECT DISTINCT categoria FROM produto_por_categoria")
+                  if _normalizar(linha.categoria) == alvo_categoria]
+    consulta = sessao.prepare("SELECT * FROM produto_por_categoria WHERE categoria = ?")
+    return [p for c in categorias for p in sessao.execute(consulta, (c,))
+            if not alvo_nome or _normalizar(p.nome) == alvo_nome]
+
+
 def _ler_obrigatorio(msg):
     while True:
         valor = input(msg).strip()
@@ -331,10 +355,8 @@ def insert_produto():
     # categoria em minúsculas: é a chave de partição usada nas buscas
     categoria = ler_texto("Categoria: ").lower()
     nome = _ler_obrigatorio("Nome do Produto: ")
-    consulta = sessao.prepare(
-        "SELECT vendedor FROM produto_por_categoria WHERE categoria = ? AND nome = ?")
-    for linha in sessao.execute(consulta, (categoria, nome)):
-        if linha.vendedor and linha.vendedor.cpf_cnpj == cpf_cnpj:
+    for p in _buscar_produtos(sessao, categoria, nome):
+        if p.vendedor and p.vendedor.cpf_cnpj == cpf_cnpj:
             print("Este vendedor já tem um produto com esse nome nessa categoria.")
             return
 
@@ -355,6 +377,30 @@ def insert_produto():
     sessao.execute(comando, (categoria, nome, produto_id, descricao, estoque, valor,
                              fotos, _resumo_vendedor(vend)))
     print(f"Produto inserido no Cassandra (id {produto_id}).")
+
+
+#SEARCH
+def search_produto():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nBuscando produtos no Cassandra")
+
+    categoria = ler_texto("Categoria: ")
+    nome = input("Nome do produto (Enter lista a categoria toda): ").strip()
+    produtos = _buscar_produtos(sessao, categoria, nome)
+
+    if not produtos:
+        print("Nenhum produto encontrado.")
+        return
+    for p in produtos:
+        print(f"\n{p.nome} | R$ {p.valor:.2f} | estoque: {p.estoque}")
+        print(f"  Descrição: {p.descricao}")
+        print(f"  Fotos: {', '.join(p.fotos or [])}")
+        if p.vendedor:
+            print(f"  Vendedor: {p.vendedor.nome_fantasia} (CPF/CNPJ {p.vendedor.cpf_cnpj})")
+            print(f"  Envio: {p.vendedor.endereco_envio}")
+    print(f"\n{len(produtos)} produto(s) na categoria '{categoria}'.")
 
 
 # ================== COMPRA ==================
@@ -410,15 +456,12 @@ def insert_compra():
 
     endereco = _escolher_endereco(usuario.enderecos)
 
-    busca = sessao.prepare(
-        "SELECT id, nome, valor, vendedor FROM produto_por_categoria "
-        "WHERE categoria = ? AND nome = ?")
     itens = []
     key = "S"
     while key != "N":
-        categoria = ler_texto("Categoria do Produto: ").lower()
-        nome = input("Nome do Produto: ").strip()
-        produto = next((p for p in sessao.execute(busca, (categoria, nome))
+        categoria = ler_texto("Categoria do Produto: ")
+        nome = _ler_obrigatorio("Nome do Produto: ")
+        produto = next((p for p in _buscar_produtos(sessao, categoria, nome)
                         if p.vendedor and p.vendedor.cpf_cnpj == cpf_cnpj), None)
         if produto is None:
             print("Produto não encontrado para esse vendedor.")
@@ -438,3 +481,57 @@ def insert_compra():
     sessao.execute(comando, (cpf, compra_id, True, endereco, cpf_cnpj, itens))
     total = sum(i.quantidade * i.preco_unitario for i in itens)
     print(f"Compra inserida no Cassandra (id {compra_id}). Total: R$ {total:.2f}")
+
+
+def _data_da_compra(compra_id):
+    """Extrai do timeuuid o momento da compra, no horário local."""
+    # o uuid1 conta intervalos de 100 ns desde 15/10/1582
+    segundos = (compra_id.time - 0x01B21DD213814000) / 1e7
+    return datetime.fromtimestamp(segundos).strftime("%d/%m/%Y %H:%M:%S")
+
+
+def _listar_compras(compras):
+    for i, c in enumerate(compras):
+        itens = ", ".join(f"{item.quantidade}x {item.nome}" for item in c.itens or [])
+        total = sum(item.quantidade * item.preco_unitario for item in c.itens or [])
+        print(f"  [{i}] {_data_da_compra(c.id)} | {itens} | R$ {total:.2f}")
+
+
+#DELETE
+def delete_compra():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nApagando uma compra no Cassandra")
+
+    cpf = ler_cpf("CPF do Usuário: ")
+    consulta = sessao.prepare(
+        "SELECT id, itens FROM compra_por_usuario WHERE cpf_usuario = ?")
+    compras = list(sessao.execute(consulta, (cpf,)))
+    if not compras:
+        print("Nenhuma compra encontrada para esse CPF.")
+        return
+
+    print("Compras do usuário:")
+    _listar_compras(compras)
+    escolha = input("Número da compra a apagar (Enter cancela): ").strip()
+    if not escolha:
+        print("Operação cancelada.")
+        return
+    if not (escolha.isdecimal() and int(escolha) < len(compras)):
+        print("Número inválido. Nada foi apagado.")
+        return
+    if ler_sim_nao("Confirma a exclusão (S/N)? ") != "S":
+        print("Operação cancelada.")
+        return
+
+    comando = sessao.prepare(
+        "DELETE FROM compra_por_usuario WHERE cpf_usuario = ? AND id = ? IF EXISTS")
+    if not sessao.execute(comando, (cpf, compras[int(escolha)].id)).was_applied:
+        print("A compra já não existia. Nada foi apagado.")
+        return
+    print("Compra apagada do Cassandra.")
+
+    restantes = list(sessao.execute(consulta, (cpf,)))
+    print(f"\nCompras restantes: {len(restantes)}")
+    _listar_compras(restantes)

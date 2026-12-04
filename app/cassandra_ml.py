@@ -535,3 +535,66 @@ def delete_compra():
     restantes = list(sessao.execute(consulta, (cpf,)))
     print(f"\nCompras restantes: {len(restantes)}")
     _listar_compras(restantes)
+
+
+# ================== LISTAR ==================
+# Leitura da tabela inteira: adequada só para o pequeno volume deste exercício.
+# A senha não entra em nenhuma das consultas.
+def listar_usuarios():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    usuarios = sorted(
+        sessao.execute("SELECT cpf, nome, sobrenome, email, enderecos FROM usuario"),
+        key=lambda u: _normalizar(u.nome))
+    for u in usuarios:
+        print()
+        _mostrar_usuario(u)
+    print(f"\n{len(usuarios)} usuário(s) no Cassandra.")
+
+
+def listar_vendedores():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    vendedores = sorted(
+        sessao.execute("SELECT cpf_cnpj, nome_fantasia, razao_social, telefone, email, "
+                       "enderecos FROM vendedor"),
+        key=lambda v: _normalizar(v.nome_fantasia))
+    for v in vendedores:
+        print(f"\n{v.nome_fantasia} ({v.razao_social}) | CPF/CNPJ: {v.cpf_cnpj}")
+        print(f"  Telefone: {v.telefone} | E-mail: {v.email}")
+        for e in v.enderecos or []:
+            print(f"  Endereço {e.tipo}: {e.logradouro} - {e.bairro} - "
+                  f"{e.cidade}/{e.estado} - CEP {e.cep}")
+    print(f"\n{len(vendedores)} vendedor(es) no Cassandra.")
+
+
+def listar_produtos():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    produtos = sorted(
+        sessao.execute("SELECT categoria, nome, valor, estoque FROM produto_por_categoria"),
+        key=lambda p: (_normalizar(p.categoria), _normalizar(p.nome)))
+    print()
+    for p in produtos:
+        print(f"{p.categoria} | {p.nome} | R$ {p.valor:.2f} | estoque: {p.estoque}")
+    print(f"\n{len(produtos)} produto(s) no Cassandra.")
+
+
+def listar_compras():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    compras = list(sessao.execute("SELECT cpf_usuario, id, itens FROM compra_por_usuario"))
+    por_usuario = {}
+    for c in compras:
+        por_usuario.setdefault(c.cpf_usuario, []).append(c)
+    # o Cassandra não faz JOIN: os nomes vêm de outra consulta e são juntados aqui
+    nomes = {u.cpf: f"{u.nome} {u.sobrenome}"
+             for u in sessao.execute("SELECT cpf, nome, sobrenome FROM usuario")}
+    for cpf, do_usuario in sorted(por_usuario.items()):
+        print(f"\n{nomes.get(cpf, '(usuário não encontrado)')} | CPF {cpf}:")
+        _listar_compras(do_usuario)
+    print(f"\n{len(compras)} compra(s) no Cassandra.")

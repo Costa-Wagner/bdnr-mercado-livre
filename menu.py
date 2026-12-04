@@ -211,11 +211,12 @@ while (key != 'S'):
         elif (key == '8'):
             if not exigir_sessao("Menu CASSANDRA"):
                 break
-            from app.cassandra_ml import insert_usuario, insert_vendedor, insert_produto
+            from app.cassandra_ml import insert_usuario, insert_vendedor, insert_produto, insert_compra
             print("\nMenu CASSANDRA")
             print("1-Insert Usuário")
             print("2-Insert Vendedor")
             print("3-Insert Produto")
+            print("4-Insert Compra")
             sub = ler_opcao("\nDigite a opção desejada? (V para voltar) ")
             if sub is None or sessao_expirou():
                 continue
@@ -227,6 +228,9 @@ while (key != 'S'):
 
             elif (sub == '3'):
                 insert_produto()
+
+            elif (sub == '4'):
+                insert_compra()
 
             elif (sub != 'V'):
                 print("Opção inválida.")

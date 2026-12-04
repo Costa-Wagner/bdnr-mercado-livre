@@ -16,6 +16,7 @@ from app.validadores import (ler_texto, ler_cpf, ler_cpf_cnpj, ler_logradouro, l
 EnderecoUsuario = namedtuple("EnderecoUsuario", "logradouro num bairro cidade estado cep")
 EnderecoVendedor = namedtuple("EnderecoVendedor", "tipo logradouro bairro cidade estado cep")
 VendedorResumo = namedtuple("VendedorResumo", "cpf_cnpj nome_fantasia telefone email endereco_envio")
+ItemCompra = namedtuple("ItemCompra", "produto_id nome quantidade preco_unitario")
 
 # Tipos (UDTs). Precisam existir antes das tabelas que os usam.
 TIPOS = {
@@ -285,3 +286,86 @@ def insert_produto():
     sessao.execute(comando, (categoria, nome, produto_id, descricao, estoque, valor,
                              fotos, _resumo_vendedor(vend)))
     print(f"Produto inserido no Cassandra (id {produto_id}).")
+
+
+# ================== COMPRA ==================
+def _ler_indice(msg, total):
+    while True:
+        valor = input(msg).strip()
+        if valor.isdecimal() and int(valor) < total:
+            return int(valor)
+        print("Número inválido.")
+
+
+def _ler_quantidade(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor.isdecimal() and 0 < int(valor) < 2**31:
+            return int(valor)
+        print("Quantidade inválida! Digite um número inteiro maior que zero.")
+
+
+def _escolher_endereco(enderecos):
+    if len(enderecos) == 1:
+        e = enderecos[0]
+    else:
+        print("Endereços cadastrados:")
+        for i, e in enumerate(enderecos):
+            print(i, "-", e.logradouro, ",", e.cidade)
+        e = enderecos[_ler_indice("Escolha o número do endereço de entrega: ", len(enderecos))]
+    return EnderecoUsuario(*(getattr(e, campo) for campo in EnderecoUsuario._fields))
+
+
+#INSERT
+def insert_compra():
+    sessao = obter_sessao()
+    if sessao is None:
+        return
+    print("\nInserindo uma nova compra no Cassandra")
+
+    cpf = ler_cpf("CPF do Usuário: ")
+    consulta = sessao.prepare("SELECT enderecos FROM usuario WHERE cpf = ?")
+    usuario = sessao.execute(consulta, (cpf,)).one()
+    if usuario is None:
+        print("Usuário não encontrado no Cassandra. Compra não cadastrada.")
+        return
+    if not usuario.enderecos:
+        print("Usuário não possui endereço cadastrado. Compra não cadastrada.")
+        return
+
+    cpf_cnpj = ler_cpf_cnpj("CPF/CNPJ do Vendedor: ")
+    consulta = sessao.prepare("SELECT cpf_cnpj FROM vendedor WHERE cpf_cnpj = ?")
+    if sessao.execute(consulta, (cpf_cnpj,)).one() is None:
+        print("Vendedor não encontrado no Cassandra. Compra não cadastrada.")
+        return
+
+    endereco = _escolher_endereco(usuario.enderecos)
+
+    busca = sessao.prepare(
+        "SELECT id, nome, valor, vendedor FROM produto_por_categoria "
+        "WHERE categoria = ? AND nome = ?")
+    itens = []
+    key = "S"
+    while key != "N":
+        categoria = ler_texto("Categoria do Produto: ").lower()
+        nome = input("Nome do Produto: ").strip()
+        produto = next((p for p in sessao.execute(busca, (categoria, nome))
+                        if p.vendedor and p.vendedor.cpf_cnpj == cpf_cnpj), None)
+        if produto is None:
+            print("Produto não encontrado para esse vendedor.")
+        else:
+            quantidade = _ler_quantidade("Quantidade: ")
+            itens.append(ItemCompra(produto.id, produto.nome, quantidade, produto.valor))
+        key = ler_sim_nao("Deseja adicionar outro produto (S/N)? ")
+
+    if not itens:
+        print("Nenhum produto adicionado. Compra não cadastrada.")
+        return
+
+    comando = sessao.prepare(
+        "INSERT INTO compra_por_usuario (cpf_usuario, id, status, endereco_entrega, "
+        "cpf_cnpj_vendedor, itens) VALUES (?, ?, ?, ?, ?, ?)")
+    compra_id = uuid.uuid1()  # timeuuid: guarda o momento da compra
+    sessao.execute(comando, (cpf, compra_id, True, endereco, cpf_cnpj, itens))
+    total = sum(i.quantidade * i.preco_unitario for i in itens)
+    print(f"Compra inserida no Cassandra (id {compra_id}). Total: R$ {total:.2f}")

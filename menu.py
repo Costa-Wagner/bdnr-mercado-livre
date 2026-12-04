@@ -32,6 +32,7 @@ while (key != 'S'):
         print("5-Mongo -> Redis")
         print("6-Redis -> Mongo")
         print("7-CRUD Redis (Favoritos e Endereços)")
+        print("8-Menu Cassandra")
         key = ler_opcao("\nDigite a opção desejada? (S para sair) ")
         if key is None or sessao_expirou():
             continue
@@ -202,6 +203,65 @@ while (key != 'S'):
 
             elif (sub == '4'):
                 delete_item()
+
+            elif (sub != 'V'):
+                print("Opção inválida.")
+
+        # EX4: Cassandra (o módulo só é importado aqui, para não afetar as outras opções)
+        elif (key == '8'):
+            if not exigir_sessao("Menu CASSANDRA"):
+                break
+            from app.cassandra_ml import (insert_usuario, insert_vendedor, insert_produto,
+                insert_compra, search_produto, listar_usuarios, listar_vendedores,
+                listar_produtos, listar_compras, update_usuario as update_usuario_cassandra,
+                delete_compra as delete_compra_cassandra)
+            print("\nMenu CASSANDRA")
+            print("1-Insert Usuário")
+            print("2-Insert Vendedor")
+            print("3-Insert Produto")
+            print("4-Insert Compra")
+            print("5-Update Usuário")
+            print("6-Search Produto")
+            print("7-Delete Compra")
+            print("8-Listar Usuários")
+            print("9-Listar Vendedores")
+            print("10-Listar Produtos")
+            print("11-Listar Compras")
+            sub = ler_opcao("\nDigite a opção desejada? (V para voltar) ")
+            if sub is None or sessao_expirou():
+                continue
+            if (sub == '1'):
+                insert_usuario()
+
+            elif (sub == '2'):
+                insert_vendedor()
+
+            elif (sub == '3'):
+                insert_produto()
+
+            elif (sub == '4'):
+                insert_compra()
+
+            elif (sub == '5'):
+                update_usuario_cassandra()
+
+            elif (sub == '6'):
+                search_produto()
+
+            elif (sub == '7'):
+                delete_compra_cassandra()
+
+            elif (sub == '8'):
+                listar_usuarios()
+
+            elif (sub == '9'):
+                listar_vendedores()
+
+            elif (sub == '10'):
+                listar_produtos()
+
+            elif (sub == '11'):
+                listar_compras()
 
             elif (sub != 'V'):
                 print("Opção inválida.")

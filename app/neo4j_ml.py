@@ -337,3 +337,52 @@ def insert_compra():
         cpf=cpf, endereco_id=endereco_id, id=compra_id, itens=list(itens.values()))
     total = sum(i["quantidade"] * i["preco_unitario"] for i in itens.values())
     print(f"Compra inserida no Neo4j (id {compra_id}). Total: R$ {total:.2f}")
+
+
+# ================== SEARCH ==================
+# A senha nunca é consultada.
+def _ler_modo_busca(opcoes):
+    """opcoes: texto do menu, ex.: '1-CPF  2-Nome  3-Listar todos'."""
+    while True:
+        modo = input(f"Buscar por ({opcoes}): ").strip()
+        if modo in ("1", "2", "3"):
+            return modo
+        print("Opção inválida.")
+
+
+def _mostrar_usuario(u):
+    print(f"\n{u['nome']} {u['sobrenome']} | CPF: {u['cpf']} | E-mail: {u['email']}")
+    for e in u["enderecos"]:
+        print(f"  Endereço: {e['logradouro']}, {e['num']} - {e['bairro']} - "
+              f"{e['cidade']}/{e['estado']} - CEP {e['cep']}")
+
+
+#SEARCH
+def search_usuario():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nBuscando usuários no Neo4j")
+
+    modo = _ler_modo_busca("1-CPF  2-Nome  3-Listar todos")
+    cypher = ("MATCH (u:Usuario) {filtro} "
+              "OPTIONAL MATCH (u)-[:MORA_EM]->(e:Endereco) "
+              "RETURN u.cpf AS cpf, u.nome AS nome, u.sobrenome AS sobrenome, "
+              "u.email AS email, collect(e{{.*}}) AS enderecos")
+    if modo == "1":
+        usuarios = driver.execute_query(
+            cypher.format(filtro="WHERE u.cpf = $cpf"), cpf=ler_cpf("CPF: ")).records
+    else:
+        usuarios = driver.execute_query(cypher.format(filtro="")).records
+        if modo == "2":
+            # comparação feita aqui, para ignorar acentos e maiúsculas
+            trecho = _normalizar(_ler_obrigatorio("Nome (ou parte dele): "))
+            usuarios = [u for u in usuarios
+                        if trecho in _normalizar(f"{u['nome']} {u['sobrenome']}")]
+
+    if not usuarios:
+        print("Nenhum usuário encontrado.")
+        return
+    for u in sorted(usuarios, key=lambda u: _normalizar(f"{u['nome']} {u['sobrenome']}")):
+        _mostrar_usuario(u)
+    print(f"\n{len(usuarios)} usuário(s) encontrado(s).")

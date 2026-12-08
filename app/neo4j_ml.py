@@ -243,3 +243,97 @@ def insert_produto():
         cpf_cnpj=cpf_cnpj, categoria=categoria, id=produto_id, nome=nome,
         descricao=descricao, estoque=estoque, valor=valor, fotos=fotos)
     print(f"Produto inserido no Neo4j (id {produto_id}).")
+
+
+# ================== COMPRA ==================
+def _ler_quantidade(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor.isdecimal() and int(valor) > 0:
+            return int(valor)
+        print("Quantidade inválida! Digite um número inteiro maior que zero.")
+
+
+def _escolher_endereco(enderecos):
+    """enderecos: registros com eid (id interno do nó), logradouro e cidade."""
+    if len(enderecos) == 1:
+        return enderecos[0]["eid"]
+    print("Endereços cadastrados:")
+    for i, e in enumerate(enderecos):
+        print(i, "-", e["logradouro"], ",", e["cidade"])
+    while True:
+        escolha = input("Escolha o número do endereço de entrega: ").strip()
+        if escolha.isdecimal() and int(escolha) < len(enderecos):
+            return enderecos[int(escolha)]["eid"]
+        print("Número inválido.")
+
+
+#INSERT
+def insert_compra():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nInserindo uma nova compra no Neo4j")
+
+    cpf = ler_cpf("CPF do Usuário: ")
+    usuario = driver.execute_query(
+        "MATCH (u:Usuario {cpf: $cpf}) "
+        "OPTIONAL MATCH (u)-[:MORA_EM]->(e:Endereco) "
+        "RETURN elementId(e) AS eid, e.logradouro AS logradouro, e.cidade AS cidade",
+        cpf=cpf)
+    if not usuario.records:
+        print("Usuário não encontrado no Neo4j. Compra não cadastrada.")
+        return
+    enderecos = [r for r in usuario.records if r["eid"] is not None]
+    if not enderecos:
+        print("Usuário não possui endereço cadastrado. Compra não cadastrada.")
+        return
+
+    cpf_cnpj = ler_cpf_cnpj("CPF/CNPJ do Vendedor: ")
+    if not driver.execute_query(
+            "MATCH (v:Vendedor {cpf_cnpj: $cpf_cnpj}) RETURN v.cpf_cnpj",
+            cpf_cnpj=cpf_cnpj).records:
+        print("Vendedor não encontrado no Neo4j. Compra não cadastrada.")
+        return
+
+    endereco_id = _escolher_endereco(enderecos)
+
+    itens = {}  # id do produto -> item (o mesmo produto repetido soma a quantidade)
+    key = "S"
+    while key != "N":
+        categoria = _normalizar(ler_texto("Categoria do Produto: "))
+        nome = _ler_obrigatorio("Nome do Produto: ")
+        candidatos = driver.execute_query(
+            "MATCH (:Vendedor {cpf_cnpj: $cpf_cnpj})-[:VENDE]->(p:Produto)"
+            "-[:PERTENCE_A]->(:Categoria {nome: $categoria}) "
+            "RETURN p.id AS id, p.nome AS nome, p.valor AS valor",
+            cpf_cnpj=cpf_cnpj, categoria=categoria).records
+        produto = next((p for p in candidatos
+                        if _normalizar(p["nome"]) == _normalizar(nome)), None)
+        if produto is None:
+            print("Produto não encontrado para esse vendedor.")
+        else:
+            quantidade = _ler_quantidade("Quantidade: ")
+            item = itens.setdefault(produto["id"], {
+                "produto_id": produto["id"], "nome": produto["nome"],
+                "quantidade": 0, "preco_unitario": produto["valor"]})
+            item["quantidade"] += quantidade
+        key = ler_sim_nao("Deseja adicionar outro produto (S/N)? ")
+
+    if not itens:
+        print("Nenhum produto adicionado. Compra não cadastrada.")
+        return
+
+    compra_id = str(uuid.uuid4())
+    driver.execute_query(
+        "MATCH (u:Usuario {cpf: $cpf}) "
+        "MATCH (e:Endereco) WHERE elementId(e) = $endereco_id "
+        "CREATE (c:Compra {id: $id, data: datetime(), status: true}) "
+        "CREATE (u)-[:FEZ]->(c) "
+        "CREATE (c)-[:ENTREGUE_EM]->(e) "
+        "WITH c UNWIND $itens AS i "
+        "MATCH (p:Produto {id: i.produto_id}) "
+        "CREATE (c)-[:CONTEM {quantidade: i.quantidade, preco_unitario: i.preco_unitario}]->(p)",
+        cpf=cpf, endereco_id=endereco_id, id=compra_id, itens=list(itens.values()))
+    total = sum(i["quantidade"] * i["preco_unitario"] for i in itens.values())
+    print(f"Compra inserida no Neo4j (id {compra_id}). Total: R$ {total:.2f}")

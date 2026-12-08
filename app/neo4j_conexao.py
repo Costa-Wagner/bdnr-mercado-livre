@@ -44,7 +44,10 @@ def obter_driver():
         print("Conectando ao Neo4j...")
         driver = GraphDatabase.driver(
             uri, auth=(usuario, senha), encrypted=True,
-            trusted_certificates=TrustCustomCAs(certifi.where()))
+            trusted_certificates=TrustCustomCAs(certifi.where()),
+            # sem avisos do servidor: ele reclama de tipos de relação que ainda não existem
+            # na primeira vez em que consultamos um tipo (comportamento normal do Neo4j)
+            notifications_min_severity="OFF")
         driver.verify_connectivity()
     except Exception as erro:
         if driver is not None:

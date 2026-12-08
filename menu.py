@@ -271,13 +271,15 @@ while (key != 'S'):
         elif (key == '9'):
             if not exigir_sessao("Menu NEO4J"):
                 break
-            from app.neo4j_ml import insert_usuario as insert_usuario_neo4j, insert_vendedor as insert_vendedor_neo4j, insert_produto as insert_produto_neo4j, insert_compra as insert_compra_neo4j, search_usuario as search_usuario_neo4j
+            from app.neo4j_ml import insert_usuario as insert_usuario_neo4j, insert_vendedor as insert_vendedor_neo4j, insert_produto as insert_produto_neo4j, insert_compra as insert_compra_neo4j, search_usuario as search_usuario_neo4j, search_vendedor as search_vendedor_neo4j, search_produto as search_produto_neo4j
             print("\nMenu NEO4J")
             print("1-Insert Usuário")
             print("2-Insert Vendedor")
             print("3-Insert Produto")
             print("4-Insert Compra")
             print("5-Search Usuário")
+            print("6-Search Vendedor")
+            print("7-Search Produto")
             sub = ler_opcao("\nDigite a opção desejada? (V para voltar) ")
             if sub is None or sessao_expirou():
                 continue
@@ -295,6 +297,12 @@ while (key != 'S'):
 
             elif (sub == '5'):
                 search_usuario_neo4j()
+
+            elif (sub == '6'):
+                search_vendedor_neo4j()
+
+            elif (sub == '7'):
+                search_produto_neo4j()
 
             elif (sub != 'V'):
                 print("Opção inválida.")

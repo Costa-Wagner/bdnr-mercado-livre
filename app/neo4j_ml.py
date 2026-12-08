@@ -386,3 +386,88 @@ def search_usuario():
     for u in sorted(usuarios, key=lambda u: _normalizar(f"{u['nome']} {u['sobrenome']}")):
         _mostrar_usuario(u)
     print(f"\n{len(usuarios)} usuário(s) encontrado(s).")
+
+
+def _mostrar_vendedor(v):
+    print(f"\n{v['nome_fantasia']} ({v['razao_social']}) | CPF/CNPJ: {v['cpf_cnpj']}")
+    print(f"  Telefone: {v['telefone']} | E-mail: {v['email']} | Produtos: {v['produtos']}")
+    for e in v["enderecos"]:
+        print(f"  Endereço ({e['tipo']}): {e['logradouro']} - {e['bairro']} - "
+              f"{e['cidade']}/{e['estado']} - CEP {e['cep']}")
+
+
+#SEARCH
+def search_vendedor():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nBuscando vendedores no Neo4j")
+
+    modo = _ler_modo_busca("1-CPF/CNPJ  2-Nome  3-Listar todos")
+    cypher = ("MATCH (v:Vendedor) __FILTRO__ "
+              "OPTIONAL MATCH (v)-[a:ATUA_EM]->(e:Endereco) "
+              "WITH v, collect(e{.*, tipo: a.tipo}) AS enderecos "
+              "OPTIONAL MATCH (v)-[:VENDE]->(p:Produto) "
+              "RETURN v.cpf_cnpj AS cpf_cnpj, v.nome_fantasia AS nome_fantasia, "
+              "v.razao_social AS razao_social, v.telefone AS telefone, v.email AS email, "
+              "enderecos, count(p) AS produtos")
+    if modo == "1":
+        vendedores = driver.execute_query(
+            cypher.replace("__FILTRO__", "WHERE v.cpf_cnpj = $cpf_cnpj"),
+            cpf_cnpj=ler_cpf_cnpj("CPF/CNPJ: ")).records
+    else:
+        vendedores = driver.execute_query(cypher.replace("__FILTRO__", "")).records
+        if modo == "2":
+            # comparação feita aqui, para ignorar acentos e maiúsculas
+            trecho = _normalizar(_ler_obrigatorio("Nome fantasia ou razão social (ou parte): "))
+            vendedores = [v for v in vendedores
+                          if trecho in _normalizar(f"{v['nome_fantasia']} {v['razao_social']}")]
+
+    if not vendedores:
+        print("Nenhum vendedor encontrado.")
+        return
+    for v in sorted(vendedores, key=lambda v: _normalizar(v["nome_fantasia"] or "")):
+        _mostrar_vendedor(v)
+    print(f"\n{len(vendedores)} vendedor(es) encontrado(s).")
+
+
+def _mostrar_produto(p):
+    print(f"\n{p['nome']} | R$ {p['valor']:.2f} | estoque: {p['estoque']} | "
+          f"categoria: {p['categoria']}")
+    print(f"  Descrição: {p['descricao']}")
+    print(f"  Fotos: {', '.join(p['fotos'] or [])}")
+    print(f"  Vendedor: {p['vendedor']} (CPF/CNPJ {p['cpf_cnpj']})")
+
+
+#SEARCH
+def search_produto():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nBuscando produtos no Neo4j")
+
+    modo = _ler_modo_busca("1-Nome  2-Categoria  3-Listar todos")
+    cypher = ("MATCH (v:Vendedor)-[:VENDE]->(p:Produto)-[:PERTENCE_A]->(c:Categoria) "
+              "__FILTRO__ "
+              "RETURN p.id AS id, p.nome AS nome, p.descricao AS descricao, "
+              "p.estoque AS estoque, p.valor AS valor, p.fotos AS fotos, "
+              "c.nome AS categoria, v.nome_fantasia AS vendedor, v.cpf_cnpj AS cpf_cnpj")
+    if modo == "2":
+        # a categoria é gravada normalizada: basta normalizar o que foi digitado
+        categoria = _normalizar(ler_texto("Categoria: "))
+        produtos = driver.execute_query(
+            cypher.replace("__FILTRO__", "WHERE c.nome = $categoria"),
+            categoria=categoria).records
+    else:
+        produtos = driver.execute_query(cypher.replace("__FILTRO__", "")).records
+        if modo == "1":
+            # comparação feita aqui, para ignorar acentos e maiúsculas
+            trecho = _normalizar(_ler_obrigatorio("Nome do produto (ou parte dele): "))
+            produtos = [p for p in produtos if trecho in _normalizar(p["nome"])]
+
+    if not produtos:
+        print("Nenhum produto encontrado.")
+        return
+    for p in sorted(produtos, key=lambda p: (_normalizar(p["categoria"]), _normalizar(p["nome"]))):
+        _mostrar_produto(p)
+    print(f"\n{len(produtos)} produto(s) encontrado(s).")

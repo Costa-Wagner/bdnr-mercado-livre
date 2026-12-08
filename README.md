@@ -1,20 +1,22 @@
 # 📚 DSM – Desenvolvimento de Software Multiplataforma – FATEC/SJC
 
-Atividades práticas **EX1** a **EX4** – Prof. Diogo Branquinho Ramos – Banco de Dados Não Relacional.
+Atividades práticas **EX1** a **EX5** – Prof. Diogo Branquinho Ramos – Banco de Dados Não Relacional.
 
 # 🛒 Mercado Livre em BDNR — Documentos, Chave-Valor e Colunar
 
-REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (Python, MongoDB, Redis e Cassandra) inspirada no modelo de marketplace do Mercado Livre: cadastro de usuários, vendedores, produtos e compras em banco não relacional, com validação de dados e senha hasheada.
+REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (Python, MongoDB, Redis, Cassandra e Neo4j) inspirada no modelo de marketplace do Mercado Livre: cadastro de usuários, vendedores, produtos e compras em banco não relacional, com validação de dados e senha hasheada.
 
 - **EX1:** modelagem relacional e não relacional do Mercado Livre e de uma biblioteca, com pontos fortes e fracos de cada tipo de banco ([enunciado](docs/EX1.pdf)).
 - **EX2:** CRUD das quatro entidades no MongoDB.
 - **EX3:** itens do MongoDB (favoritos e endereços dos usuários) levados ao Redis, manipulados em um CRUD no próprio sistema e devolvidos ao MongoDB, mais um **login com sessão temporária** no Redis (`EXPIRE`).
 - **EX4:** as quatro entidades no Cassandra (Astra DB): insert, update de usuário, search de produto, delete de compra e listagens.
+- **EX5:** as quatro entidades no Neo4j (AuraDB), modeladas como grafo: insert e search em Usuário, Vendedor, Produto e Compra.
 
 ## 📋 Requisitos
 
 - Python 3.11 (o `cassandra-driver` 3.30.1 não funciona com 3.12 ou superior)
 - Um banco no Astra DB (Serverless non-vector), com o *secure connect bundle* e um token
+- Uma instância AuraDB Free no Neo4j, com o arquivo de credenciais baixado na criação
 - Conta no MongoDB Atlas, com um cluster criado
 - Um banco Redis (Redis Cloud, plano gratuito) — o Redis Insight ajuda a visualizar as chaves
 - Ambiente virtual (`.venv`) recomendado
@@ -49,6 +51,9 @@ REPOSITÓRIO ACADÊMICO · 3º sem DSM · Aplicação CRUD em linha de comando (
 </a>
 <a href="https://astra.datastax.com" target="_blank" rel="noopener noreferrer">
 <img src="https://img.shields.io/badge/Cassandra_(Astra_DB)-1287B1?style=flat&logo=apachecassandra&logoColor=white" alt="Cassandra (Astra DB)" height="25px">
+</a>
+<a href="https://neo4j.com/cloud/platform/aura-graph-database/" target="_blank" rel="noopener noreferrer">
+<img src="https://img.shields.io/badge/Neo4j_AuraDB-4581C3?style=flat&logo=neo4j&logoColor=white" alt="Neo4j AuraDB" height="25px">
 </a>
 </p>
 
@@ -85,9 +90,16 @@ LOGIN_MOSTRAR_DICA=true
 ASTRA_SCB_PATH=secrets/secure-connect-mercadolivre.zip
 ASTRA_DB_TOKEN=seu-token
 ASTRA_KEYSPACE=mercadolivre
+
+# Neo4j AuraDB (EX5)
+NEO4J_URI=neo4j+s://seu-id.databases.neo4j.io
+NEO4J_USER=copie-do-arquivo-de-credenciais
+NEO4J_PASSWORD=sua-senha
 ```
 
 O *bundle* do Astra fica na pasta `secrets/`, que não é versionada. No plano gratuito, o banco hiberna após um período sem uso: antes de rodar, confira no painel se está **Active**.
+
+No Neo4j, o `NEO4J_USER` deve ser copiado do **arquivo de credenciais** baixado na criação da instância: nas instâncias novas ele pode não ser `neo4j`. A senha não pode ser recuperada depois, então guarde o arquivo em `secrets/`. A instância gratuita também pausa após alguns dias sem uso: confira se está **Running**.
 
 - O sistema **sempre pede login ao abrir**. Usuário e senha aparecem na tela como "colinha" (`admin` / `admin123`); para esconder, `LOGIN_MOSTRAR_DICA=false`.
 - O menu roda continuamente no terminal até a opção "S" (sair) ser escolhida, e o logout apaga a sessão no Redis.
@@ -113,12 +125,15 @@ bdnr-mercado-livre/
 │   ├── compra.py        CRUD de Compra
 │   ├── cassandra_conexao.py  EX4: conexão tardia com o Astra DB
 │   ├── cassandra_ml.py       EX4: tipos, tabelas e operações no Cassandra
+│   ├── neo4j_conexao.py      EX5: conexão tardia com o AuraDB
+│   ├── neo4j_ml.py           EX5: grafo, insert e search no Neo4j
 │   ├── redis_sessao.py  EX3: conexão Redis, login com sessão (EXPIRE), sincronização Mongo ⇄ Redis
 │   └── redis_crud.py    EX3: CRUD de favoritos e endereços no Redis
 └── docs/
     ├── testes.md        casos de teste do EX2
     ├── testesEx3.md     casos de teste do EX3
     ├── testesEx4.md     casos de teste do EX4
+    ├── testesEx5.md     casos de teste do EX5
     └── EX1.pdf ... EX5.pdf   enunciados
 ```
 
@@ -134,6 +149,7 @@ menu.py ──┬──► app.usuario   ──► app.conexao (db) + app.valida
           ├──► app.redis_sessao ──► app.conexao (db) + Redis
           ├──► app.redis_crud   ──► app.redis_sessao (r, COLECAO) + Redis
           └──► app.cassandra_ml ──► app.cassandra_conexao + app.validadores (importado só na opção 8)
+          └──► app.neo4j_ml     ──► app.neo4j_conexao + app.validadores (importado só na opção 9)
 ```
 
 ## 🖥 Estrutura do menu
@@ -150,6 +166,8 @@ Menu Principal   → cada acesso a menu verifica a sessão e mostra "[Sessão] v
 ├── 7 - CRUD Redis      → 1 Create · 2 Read · 3 Update · 4 Delete (favoritos e endereços)
 ├── 8 - Menu Cassandra  → 1-4 Insert (Usuário, Vendedor, Produto, Compra) · 5 Update Usuário
 │                         6 Search Produto · 7 Delete Compra · 8-11 Listagens
+├── 9 - Menu Neo4j      → 1-4 Insert (Usuário, Vendedor, Produto, Compra)
+│                         5-8 Search (Usuário, Vendedor, Produto, Compra)
 └── S - Sair
 ```
 
@@ -200,6 +218,35 @@ Os dados do Cassandra são **independentes** do MongoDB: são cadastrados pela o
 - Na compra, cada produto precisa ser do vendedor informado.
 - Não há JOIN: o nome do comprador na lista de compras é juntado no programa.
 - As listagens leem a tabela inteira, o que só é adequado para o volume do exercício.
+
+## 🟢 EX5 — Neo4j
+
+Os dados do Neo4j são **independentes** do MongoDB e do Cassandra: são cadastrados pela opção 9. As consultas são escritas em **Cypher**, a linguagem do Neo4j.
+
+| Nó | Propriedades principais | Chave única |
+|---|---|---|
+| `Usuario` | cpf, nome, sobrenome, email, senha (hash) | cpf |
+| `Vendedor` | cpf_cnpj, nome_fantasia, razao_social, telefone, email, senha (hash) | cpf_cnpj |
+| `Produto` | id, nome, descricao, estoque, valor, fotos | id |
+| `Categoria` | nome (sem acento, em minúsculas) | nome |
+| `Compra` | id, data, status | id |
+| `Endereco` | logradouro, bairro, cidade, estado, cep | |
+
+```
+(Usuario)-[:MORA_EM]->(Endereco)
+(Vendedor)-[:ATUA_EM {tipo}]->(Endereco)
+(Vendedor)-[:VENDE]->(Produto)-[:PERTENCE_A]->(Categoria)
+(Usuario)-[:FEZ]->(Compra)-[:CONTEM {quantidade, preco_unitario}]->(Produto)
+(Compra)-[:ENTREGUE_EM]->(Endereco)
+```
+
+- Restrições de unicidade (CPF, CPF/CNPJ e ids) criadas na primeira operação, de forma repetível: o próprio banco recusa chaves repetidas.
+- O vendedor de uma compra não é gravado nela: aparece seguindo o caminho Compra → Produto ← Vendedor, no lugar de um JOIN.
+- A compra é gravada em uma única consulta, e o endereço de entrega reaproveita o nó de endereço do usuário.
+- A busca ignora acentos e maiúsculas: a comparação de nomes é feita no programa, e a categoria é gravada já normalizada.
+- O valor do produto é guardado como número com duas casas, porque o Neo4j não tem tipo decimal.
+- Conexão com o `certifi`: o Python de alguns Windows não reconhece a autoridade que assina o certificado da Aura, então o programa usa a lista de certificados do `certifi`.
+- Para ver o grafo, no console da Aura (aba **Query**): `MATCH p=()-[]->() RETURN p LIMIT 50`.
 
 ## 🗃 Modelo de dados (MongoDB)
 
@@ -292,7 +339,7 @@ Usuario  * ── * Produto (favoritos: lista de {id, nome, valor} no usuário)
 
 ## 🧪 Testes
 
-Os testes foram executados manualmente contra o menu em execução, uma ação por vez, conferindo a saída no terminal, o estado dos documentos no MongoDB Compass e as chaves no Redis Insight. Os roteiros completos estão em [testes.md](/docs/testes.md) (EX2) e [testesEx3.md](/docs/testesEx3.md) (EX3) e [testesEx4.md](/docs/testesEx4.md) (EX4).
+Os testes foram executados manualmente contra o menu em execução, uma ação por vez, conferindo a saída no terminal, o estado dos documentos no MongoDB Compass e as chaves no Redis Insight. Os roteiros completos estão em [testes.md](/docs/testes.md) (EX2) e [testesEx3.md](/docs/testesEx3.md) (EX3) e [testesEx4.md](/docs/testesEx4.md) (EX4) e [testesEx5.md](/docs/testesEx5.md) (EX5).
 
 ## 💾 Persistência de dados
 
@@ -304,6 +351,7 @@ Os dados ficam no **MongoDB Atlas**, no banco `mercadolivre_ex2` — persistente
 - MongoDB (modelagem não relacional): embutimento vs. referência, decisão de modelagem por caso de uso
 - PyMongo: `insert_one`, `find`, `find_one`, `update_one` com `$set`, `delete_one`
 - Cassandra (colunar): modelagem por consulta, chaves de partição e ordenação, UDTs, timeuuid
+- Neo4j (grafos): nós, relações e propriedades, Cypher (`MATCH`, `CREATE`, `MERGE`, `OPTIONAL MATCH`, `collect`), parâmetros e restrições de unicidade
 - Redis (chave-valor): `SET`, `GET`, `EXPIRE`, `PTTL`, `DEL`, `EXISTS`, `SCAN`, transação (`MULTI/EXEC`) com `pipeline`
 - Sincronização entre bancos diferentes, convertendo `ObjectId` ⇄ texto
 - Autenticação com sessão temporária e expiração controlada pelo Redis

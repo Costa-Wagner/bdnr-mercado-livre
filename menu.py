@@ -33,6 +33,7 @@ while (key != 'S'):
         print("6-Redis -> Mongo")
         print("7-CRUD Redis (Favoritos e Endereços)")
         print("8-Menu Cassandra")
+        print("9-Menu Neo4j")
         key = ler_opcao("\nDigite a opção desejada? (S para sair) ")
         if key is None or sessao_expirou():
             continue
@@ -262,6 +263,50 @@ while (key != 'S'):
 
             elif (sub == '11'):
                 listar_compras()
+
+            elif (sub != 'V'):
+                print("Opção inválida.")
+
+        # EX5: Neo4j (o módulo só é importado aqui, para não afetar as outras opções)
+        elif (key == '9'):
+            if not exigir_sessao("Menu NEO4J"):
+                break
+            from app.neo4j_ml import insert_usuario as insert_usuario_neo4j, insert_vendedor as insert_vendedor_neo4j, insert_produto as insert_produto_neo4j, insert_compra as insert_compra_neo4j, search_usuario as search_usuario_neo4j, search_vendedor as search_vendedor_neo4j, search_produto as search_produto_neo4j, search_compra as search_compra_neo4j
+            print("\nMenu NEO4J")
+            print("1-Insert Usuário")
+            print("2-Insert Vendedor")
+            print("3-Insert Produto")
+            print("4-Insert Compra")
+            print("5-Search Usuário")
+            print("6-Search Vendedor")
+            print("7-Search Produto")
+            print("8-Search Compra")
+            sub = ler_opcao("\nDigite a opção desejada? (V para voltar) ")
+            if sub is None or sessao_expirou():
+                continue
+            if (sub == '1'):
+                insert_usuario_neo4j()
+
+            elif (sub == '2'):
+                insert_vendedor_neo4j()
+
+            elif (sub == '3'):
+                insert_produto_neo4j()
+
+            elif (sub == '4'):
+                insert_compra_neo4j()
+
+            elif (sub == '5'):
+                search_usuario_neo4j()
+
+            elif (sub == '6'):
+                search_vendedor_neo4j()
+
+            elif (sub == '7'):
+                search_produto_neo4j()
+
+            elif (sub == '8'):
+                search_compra_neo4j()
 
             elif (sub != 'V'):
                 print("Opção inválida.")

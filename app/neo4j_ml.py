@@ -11,6 +11,7 @@ import hashlib
 import re
 import unicodedata
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from neo4j.exceptions import ConstraintError
@@ -471,3 +472,57 @@ def search_produto():
     for p in sorted(produtos, key=lambda p: (_normalizar(p["categoria"]), _normalizar(p["nome"]))):
         _mostrar_produto(p)
     print(f"\n{len(produtos)} produto(s) encontrado(s).")
+
+
+def _data_local(texto):
+    """A data é gravada pelo servidor em UTC (ex.: 2026-12-08T11:02:33Z): mostra no horário local."""
+    try:
+        momento = datetime.strptime(texto[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        return momento.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+    except ValueError:
+        return texto
+
+
+def _mostrar_compra(c):
+    total = sum(i["quantidade"] * i["preco"] for i in c["itens"])
+    print(f"\n{_data_local(c['data'])} | Comprador: {c['nome']} {c['sobrenome']} "
+          f"(CPF {c['cpf']}) | Total: R$ {total:.2f}")
+    print(f"  Entrega: {c['logradouro']}, {c['cidade']}")
+    for i in c["itens"]:
+        print(f"  {i['quantidade']}x {i['produto']} | R$ {i['preco']:.2f} | vendedor: {i['vendedor']}")
+
+
+#SEARCH
+def search_compra():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nBuscando compras no Neo4j")
+
+    modo = _ler_modo_busca("1-CPF do comprador  2-CPF/CNPJ do vendedor  3-Listar todas")
+    cypher = ("MATCH (u:Usuario)-[:FEZ]->(c:Compra) __FILTRO__ "
+              "OPTIONAL MATCH (c)-[:ENTREGUE_EM]->(e:Endereco) "
+              "MATCH (c)-[ct:CONTEM]->(p:Produto)<-[:VENDE]-(v:Vendedor) "
+              "RETURN c.id AS id, toString(c.data) AS data, u.nome AS nome, "
+              "u.sobrenome AS sobrenome, u.cpf AS cpf, e.logradouro AS logradouro, "
+              "e.cidade AS cidade, "
+              "collect({produto: p.nome, quantidade: ct.quantidade, "
+              "preco: ct.preco_unitario, vendedor: v.nome_fantasia}) AS itens")
+    if modo == "1":
+        compras = driver.execute_query(
+            cypher.replace("__FILTRO__", "WHERE u.cpf = $cpf"), cpf=ler_cpf("CPF: ")).records
+    elif modo == "2":
+        compras = driver.execute_query(
+            cypher.replace(
+                "__FILTRO__",
+                "WHERE EXISTS { (c)-[:CONTEM]->(:Produto)<-[:VENDE]-(:Vendedor {cpf_cnpj: $cpf_cnpj}) }"),
+            cpf_cnpj=ler_cpf_cnpj("CPF/CNPJ do vendedor: ")).records
+    else:
+        compras = driver.execute_query(cypher.replace("__FILTRO__", "")).records
+
+    if not compras:
+        print("Nenhuma compra encontrada.")
+        return
+    for c in sorted(compras, key=lambda c: c["data"], reverse=True):
+        _mostrar_compra(c)
+    print(f"\n{len(compras)} compra(s) encontrada(s).")

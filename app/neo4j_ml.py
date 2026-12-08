@@ -9,6 +9,9 @@ Modelo de grafo (dados independentes do MongoDB e do Cassandra):
 """
 import hashlib
 import re
+import unicodedata
+import uuid
+from decimal import Decimal, InvalidOperation
 
 from neo4j.exceptions import ConstraintError
 
@@ -155,3 +158,88 @@ def insert_vendedor():
         print("Já existe vendedor com esse CPF/CNPJ. Nada foi gravado.")
         return
     print(f"Vendedor inserido no Neo4j (CPF/CNPJ {cpf_cnpj}).")
+
+
+# ================== PRODUTO ==================
+def _normalizar(texto):
+    """Para comparar textos ignorando maiúsculas, acentos e espaços sobrando."""
+    decomposto = unicodedata.normalize("NFD", texto.casefold())
+    sem_acento = "".join(c for c in decomposto if not unicodedata.combining(c))
+    return " ".join(sem_acento.split())
+
+
+def _ler_obrigatorio(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor:
+            return valor
+        print("Campo obrigatório.")
+
+
+def _ler_estoque(msg):
+    while True:
+        valor = input(msg).strip()
+        if valor.isdecimal():
+            return int(valor)
+        print("Estoque inválido! Digite um número inteiro maior ou igual a zero.")
+
+
+def _ler_valor(msg):
+    """Aceita vírgula ou ponto. Guardado como número com 2 casas (o Neo4j não tem Decimal)."""
+    while True:
+        try:
+            valor = Decimal(input(msg).strip().replace(",", "."))
+            if valor.is_finite() and valor >= 0:
+                return float(round(valor, 2))
+        except InvalidOperation:
+            pass
+        print("Valor inválido! Exemplo: 149,90")
+
+
+#INSERT
+def insert_produto():
+    driver = _driver()
+    if driver is None:
+        return
+    print("\nInserindo um novo produto no Neo4j")
+
+    # o vendedor é conferido antes, para não perder o que já foi digitado
+    cpf_cnpj = ler_cpf_cnpj("CPF/CNPJ do Vendedor deste produto: ")
+    vendedor = driver.execute_query(
+        "MATCH (v:Vendedor {cpf_cnpj: $cpf_cnpj}) RETURN v.nome_fantasia AS nome",
+        cpf_cnpj=cpf_cnpj)
+    if not vendedor.records:
+        print("Vendedor não encontrado no Neo4j. Produto não cadastrado.")
+        return
+
+    # a categoria vira um nó; o nome é gravado sem acento e em minúsculas
+    categoria = _normalizar(ler_texto("Categoria: "))
+    nome = _ler_obrigatorio("Nome do Produto: ")
+    do_vendedor = driver.execute_query(
+        "MATCH (:Vendedor {cpf_cnpj: $cpf_cnpj})-[:VENDE]->(p:Produto)"
+        "-[:PERTENCE_A]->(:Categoria {nome: $categoria}) RETURN p.nome AS nome",
+        cpf_cnpj=cpf_cnpj, categoria=categoria)
+    if any(_normalizar(r["nome"]) == _normalizar(nome) for r in do_vendedor.records):
+        print("Este vendedor já tem um produto com esse nome nessa categoria.")
+        return
+
+    descricao = input("Descrição: ").strip()
+    estoque = _ler_estoque("Estoque: ")
+    valor = _ler_valor("Valor: ")
+    fotos = []
+    key = "S"
+    while key != "N":
+        fotos.append(input("URL da Foto: ").strip())
+        key = ler_sim_nao("Deseja cadastrar outra foto (S/N)? ")
+
+    produto_id = str(uuid.uuid4())
+    driver.execute_query(
+        "MATCH (v:Vendedor {cpf_cnpj: $cpf_cnpj}) "
+        "MERGE (c:Categoria {nome: $categoria}) "
+        "CREATE (p:Produto {id: $id, nome: $nome, descricao: $descricao, "
+        "estoque: $estoque, valor: $valor, fotos: $fotos}) "
+        "CREATE (v)-[:VENDE]->(p) "
+        "CREATE (p)-[:PERTENCE_A]->(c)",
+        cpf_cnpj=cpf_cnpj, categoria=categoria, id=produto_id, nome=nome,
+        descricao=descricao, estoque=estoque, valor=valor, fotos=fotos)
+    print(f"Produto inserido no Neo4j (id {produto_id}).")
